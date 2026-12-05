@@ -1,0 +1,971 @@
+import json
+import csv
+import os
+import tempfile
+import unittest
+from datetime import datetime, date
+
+
+DATA_FILE = "campus_equipment.json"
+
+CATEGORIES = (
+    "Electronics",
+    "Computer Accessories",
+    "Laboratory Equipment",
+    "Sports Equipment",
+    "Office Supplies",
+    "Other"
+)
+
+MENU_OPTIONS = (
+    "Dashboard",
+    "Manage Equipment",
+    "Manage Borrowers",
+    "Borrow Equipment",
+    "Return Equipment",
+    "View Transactions",
+    "Generate Reports",
+    "Exit"
+)
+
+
+def create_empty_data():
+    return {
+        "equipment": [],
+        "borrowers": [],
+        "transactions": []
+    }
+
+
+def load_data(filename=DATA_FILE):
+    if not os.path.exists(filename):
+        data = create_empty_data()
+        save_data(data, filename)
+        return data
+
+    try:
+        with open(filename, "r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        required_keys = ("equipment", "borrowers", "transactions")
+
+        if not isinstance(data, dict):
+            raise ValueError("Invalid database structure.")
+
+        for key in required_keys:
+            if key not in data or not isinstance(data[key], list):
+                raise ValueError(f"Invalid or missing {key} records.")
+
+        return data
+
+    except (json.JSONDecodeError, OSError, ValueError) as error:
+        print(f"\nError loading data: {error}")
+        raise
+
+
+def save_data(data, filename=DATA_FILE):
+    temporary_file = filename + ".tmp"
+
+    try:
+        with open(temporary_file, "w", encoding="utf-8") as file:
+            json.dump(data, file, indent=4)
+
+        os.replace(temporary_file, filename)
+
+    except OSError as error:
+        if os.path.exists(temporary_file):
+            os.remove(temporary_file)
+        raise OSError(f"Unable to save records: {error}")
+
+
+def get_text(prompt):
+    while True:
+        value = input(prompt).strip()
+
+        if value:
+            return value
+
+        print("Input cannot be empty. Please try again.")
+
+
+def get_integer(prompt, minimum=1):
+    while True:
+        try:
+            value = int(input(prompt))
+
+            if value < minimum:
+                print(f"Please enter a number of at least {minimum}.")
+                continue
+
+            return value
+
+        except ValueError:
+            print("Invalid input. Please enter a whole number.")
+
+
+def get_date(prompt):
+    while True:
+        try:
+            value = input(prompt).strip()
+            selected_date = datetime.strptime(
+                value, "%Y-%m-%d"
+            ).date()
+
+            if selected_date < date.today():
+                print("Date cannot be in the past.")
+                continue
+
+            return selected_date.isoformat()
+
+        except ValueError:
+            print("Invalid date. Use YYYY-MM-DD format.")
+
+
+def pause():
+    input("\nPress Enter to continue...")
+
+
+def generate_id(records):
+    if not records:
+        return 1
+
+    return max(record["id"] for record in records) + 1
+
+
+def add_equipment(data):
+    print("\n========== ADD EQUIPMENT ==========")
+
+    name = get_text("Equipment name: ")
+
+    print("\nAvailable Categories:")
+
+    for number, category in enumerate(CATEGORIES, start=1):
+        print(f"{number}. {category}")
+
+    category_choice = get_integer("Select category: ")
+
+    if category_choice > len(CATEGORIES):
+        print("Invalid category selection.")
+        return
+
+    category = CATEGORIES[category_choice - 1]
+
+    quantity = get_integer("Quantity: ")
+    location = get_text("Storage location: ")
+
+    equipment = {
+        "id": generate_id(data["equipment"]),
+        "name": name,
+        "category": category,
+        "quantity": quantity,
+        "available": quantity,
+        "location": location,
+        "status": "Available"
+    }
+
+    data["equipment"].append(equipment)
+
+    print("\nEquipment successfully registered.")
+
+
+def view_equipment(data):
+    print("\n========== EQUIPMENT INVENTORY ==========")
+
+    equipment_list = data["equipment"]
+
+    if not equipment_list:
+        print("No equipment records found.")
+        return
+
+    for item in equipment_list:
+        print("-" * 45)
+        print(f"ID: {item['id']}")
+        print(f"Name: {item['name']}")
+        print(f"Category: {item['category']}")
+        print(f"Total Quantity: {item['quantity']}")
+        print(f"Available: {item['available']}")
+        print(f"Location: {item['location']}")
+        print(f"Status: {item['status']}")
+
+    print("-" * 45)
+
+
+def search_equipment(data):
+    print("\n========== SEARCH EQUIPMENT ==========")
+
+    keyword = get_text("Enter equipment name or category: ").lower()
+
+    results = [
+        item for item in data["equipment"]
+        if keyword in item["name"].lower()
+        or keyword in item["category"].lower()
+    ]
+
+    if not results:
+        print("No matching equipment found.")
+        return
+
+    print(f"\nFound {len(results)} matching record(s):")
+
+    for item in results:
+        print(
+            f"ID: {item['id']} | "
+            f"{item['name']} | "
+            f"Available: {item['available']}"
+        )
+
+
+def update_equipment(data):
+    print("\n========== UPDATE EQUIPMENT ==========")
+
+    view_equipment(data)
+
+    if not data["equipment"]:
+        return
+
+    item_id = get_integer("\nEnter equipment ID: ")
+
+    item = next(
+        (e for e in data["equipment"] if e["id"] == item_id),
+        None
+    )
+
+    if not item:
+        print("Equipment not found.")
+        return
+
+    print("\nLeave a field blank to keep its current value.")
+
+    name = input(f"New name [{item['name']}]: ").strip()
+    location = input(
+        f"New location [{item['location']}]: "
+    ).strip()
+
+    borrowed = item["quantity"] - item["available"]
+
+    while True:
+        new_quantity = input(
+            f"New quantity [{item['quantity']}]: "
+        ).strip()
+
+        if not new_quantity:
+            quantity = item["quantity"]
+            break
+
+        try:
+            quantity = int(new_quantity)
+
+            if quantity < 1:
+                print("Quantity must be positive.")
+                continue
+
+            if quantity < borrowed:
+                print("Quantity cannot be less than borrowed units.")
+                continue
+
+            break
+
+        except ValueError:
+            print("Please enter a valid whole number.")
+
+    item["name"] = name if name else item["name"]
+    item["location"] = location if location else item["location"]
+    item["quantity"] = quantity
+    item["available"] = quantity - borrowed
+    item["status"] = (
+        "Available" if item["available"] > 0 else "Unavailable"
+    )
+
+    print("Equipment successfully updated.")
+
+
+def delete_equipment(data):
+    print("\n========== DELETE EQUIPMENT ==========")
+
+    view_equipment(data)
+
+    if not data["equipment"]:
+        return
+
+    item_id = get_integer("\nEnter equipment ID: ")
+
+    item = next(
+        (e for e in data["equipment"] if e["id"] == item_id),
+        None
+    )
+
+    if not item:
+        print("Equipment not found.")
+        return
+
+    has_history = any(
+        t["equipment_id"] == item_id
+        for t in data["transactions"]
+    )
+
+    if has_history:
+        print("Cannot delete equipment with transaction history.")
+        return
+
+    confirmation = input(
+        f"Delete {item['name']}? (Y/N): "
+    ).strip().upper()
+
+    if confirmation == "Y":
+        data["equipment"].remove(item)
+        print("Equipment successfully deleted.")
+    else:
+        print("Deletion cancelled.")
+
+
+def add_borrower(data):
+    print("\n========== REGISTER BORROWER ==========")
+
+    name = get_text("Full name: ")
+    school_id = get_text("Student/Employee ID: ")
+    department = get_text("Department: ")
+    contact = get_text("Contact number: ")
+
+    if any(
+        b["school_id"].lower() == school_id.lower()
+        for b in data["borrowers"]
+    ):
+        print("This school ID is already registered.")
+        return
+
+    borrower = {
+        "id": generate_id(data["borrowers"]),
+        "name": name,
+        "school_id": school_id,
+        "department": department,
+        "contact": contact
+    }
+
+    data["borrowers"].append(borrower)
+
+    print("\nBorrower successfully registered.")
+
+
+def view_borrowers(data):
+    print("\n========== REGISTERED BORROWERS ==========")
+
+    if not data["borrowers"]:
+        print("No borrower records found.")
+        return
+
+    for borrower in data["borrowers"]:
+        print("-" * 45)
+        print(f"ID: {borrower['id']}")
+        print(f"Name: {borrower['name']}")
+        print(f"School ID: {borrower['school_id']}")
+        print(f"Department: {borrower['department']}")
+        print(f"Contact: {borrower['contact']}")
+
+    print("-" * 45)
+
+
+def search_borrower(data):
+    print("\n========== SEARCH BORROWER ==========")
+
+    keyword = get_text("Enter name or school ID: ").lower()
+
+    results = [
+        b for b in data["borrowers"]
+        if keyword in b["name"].lower()
+        or keyword in b["school_id"].lower()
+    ]
+
+    if not results:
+        print("No matching borrower found.")
+        return
+
+    for borrower in results:
+        print(
+            f"ID: {borrower['id']} | "
+            f"{borrower['name']} | "
+            f"{borrower['school_id']}"
+        )
+
+
+def borrow_equipment(data):
+    print("\n========== BORROW EQUIPMENT ==========")
+
+    if not data["borrowers"]:
+        print("Register a borrower first.")
+        return
+
+    if not data["equipment"]:
+        print("No equipment available in the inventory.")
+        return
+
+    view_borrowers(data)
+    borrower_id = get_integer("\nEnter borrower ID: ")
+
+    borrower = next(
+        (b for b in data["borrowers"] if b["id"] == borrower_id),
+        None
+    )
+
+    if not borrower:
+        print("Borrower not found.")
+        return
+
+    view_equipment(data)
+    equipment_id = get_integer("\nEnter equipment ID: ")
+
+    equipment = next(
+        (e for e in data["equipment"] if e["id"] == equipment_id),
+        None
+    )
+
+    if not equipment:
+        print("Equipment not found.")
+        return
+
+    if equipment["available"] <= 0:
+        print("This equipment is currently unavailable.")
+        return
+
+    quantity = get_integer("Quantity to borrow: ")
+
+    if quantity > equipment["available"]:
+        print("Insufficient available quantity.")
+        return
+
+    due_date = get_date("Enter due date (YYYY-MM-DD): ")
+
+    transaction = {
+        "id": generate_id(data["transactions"]),
+        "borrower_id": borrower_id,
+        "equipment_id": equipment_id,
+        "quantity": quantity,
+        "borrow_date": date.today().isoformat(),
+        "due_date": due_date,
+        "return_date": None,
+        "status": "Borrowed"
+    }
+
+    data["transactions"].append(transaction)
+
+    equipment["available"] -= quantity
+
+    equipment["status"] = (
+        "Available" if equipment["available"] > 0
+        else "Unavailable"
+    )
+
+    print("\nBorrowing transaction completed.")
+    print(f"Transaction ID: {transaction['id']}")
+    print(f"Borrower: {borrower['name']}")
+    print(f"Equipment: {equipment['name']}")
+    print(f"Quantity: {quantity}")
+    print(f"Due Date: {due_date}")
+
+
+def return_equipment(data):
+    print("\n========== RETURN EQUIPMENT ==========")
+
+    active_transactions = [
+        t for t in data["transactions"]
+        if t["status"] == "Borrowed"
+    ]
+
+    if not active_transactions:
+        print("No active borrowing transactions.")
+        return
+
+    print("\nActive Transactions:")
+
+    for transaction in active_transactions:
+        borrower = next(
+            b for b in data["borrowers"]
+            if b["id"] == transaction["borrower_id"]
+        )
+
+        equipment = next(
+            e for e in data["equipment"]
+            if e["id"] == transaction["equipment_id"]
+        )
+
+        print(
+            f"ID: {transaction['id']} | "
+            f"Borrower: {borrower['name']} | "
+            f"Equipment: {equipment['name']} | "
+            f"Quantity: {transaction['quantity']}"
+        )
+
+    transaction_id = get_integer("\nEnter transaction ID: ")
+
+    transaction = next(
+        (
+            t for t in data["transactions"]
+            if t["id"] == transaction_id
+            and t["status"] == "Borrowed"
+        ),
+        None
+    )
+
+    if not transaction:
+        print("Active transaction not found.")
+        return
+
+    equipment = next(
+        e for e in data["equipment"]
+        if e["id"] == transaction["equipment_id"]
+    )
+
+    equipment["available"] += transaction["quantity"]
+
+    equipment["status"] = "Available"
+
+    transaction["status"] = "Returned"
+    transaction["return_date"] = date.today().isoformat()
+
+    print("\nEquipment successfully returned.")
+    print(f"Equipment: {equipment['name']}")
+    print(f"Returned Quantity: {transaction['quantity']}")
+
+
+def view_transactions(data):
+    print("\n========== TRANSACTION HISTORY ==========")
+
+    if not data["transactions"]:
+        print("No transaction records found.")
+        return
+
+    for transaction in data["transactions"]:
+
+        borrower = next(
+            b for b in data["borrowers"]
+            if b["id"] == transaction["borrower_id"]
+        )
+
+        equipment = next(
+            e for e in data["equipment"]
+            if e["id"] == transaction["equipment_id"]
+        )
+
+        print("-" * 50)
+        print(f"Transaction ID: {transaction['id']}")
+        print(f"Borrower: {borrower['name']}")
+        print(f"Equipment: {equipment['name']}")
+        print(f"Quantity: {transaction['quantity']}")
+        print(f"Borrow Date: {transaction['borrow_date']}")
+        print(f"Due Date: {transaction['due_date']}")
+        print(f"Return Date: {transaction['return_date']}")
+        print(f"Status: {transaction['status']}")
+
+    print("-" * 50)
+
+
+def generate_dashboard(data):
+    total_equipment = len(data["equipment"])
+
+    total_units = sum(
+        item["quantity"] for item in data["equipment"]
+    )
+
+    available_units = sum(
+        item["available"] for item in data["equipment"]
+    )
+
+    borrowed_units = sum(
+        t["quantity"] for t in data["transactions"]
+        if t["status"] == "Borrowed"
+    )
+
+    overdue_transactions = sum(
+        1 for t in data["transactions"]
+        if t["status"] == "Borrowed"
+        and t["due_date"] < date.today().isoformat()
+    )
+
+    statistics = {
+        "Equipment Types": total_equipment,
+        "Total Units": total_units,
+        "Available Units": available_units,
+        "Borrowed Units": borrowed_units,
+        "Registered Borrowers": len(data["borrowers"]),
+        "Total Transactions": len(data["transactions"]),
+        "Overdue Transactions": overdue_transactions
+    }
+
+    return statistics
+
+
+def display_dashboard(data):
+    print("\n========== CAMPUS EQUIPMENT DASHBOARD ==========")
+
+    statistics = generate_dashboard(data)
+
+    for label, value in statistics.items():
+        print(f"{label:<25}: {value}")
+
+    print("=" * 50)
+
+
+def export_inventory(data):
+    filename = "equipment_inventory.csv"
+
+    fields = [
+        "id", "name", "category", "quantity",
+        "available", "location", "status"
+    ]
+
+    with open(filename, "w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(data["equipment"])
+
+    print(f"Inventory report saved as {filename}.")
+
+
+def export_transactions(data):
+    filename = "transaction_history.csv"
+
+    fields = [
+        "id", "borrower_id", "equipment_id",
+        "quantity", "borrow_date", "due_date",
+        "return_date", "status"
+    ]
+
+    with open(filename, "w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(data["transactions"])
+
+    print(f"Transaction report saved as {filename}.")
+
+
+def reports_menu(data):
+    while True:
+        print("\n========== REPORT GENERATION ==========")
+        print("1. Export Equipment Inventory")
+        print("2. Export Transaction History")
+        print("3. View Dashboard Summary")
+        print("4. Back to Main Menu")
+
+        choice = input("Enter choice: ").strip()
+
+        try:
+            if choice == "1":
+                export_inventory(data)
+
+            elif choice == "2":
+                export_transactions(data)
+
+            elif choice == "3":
+                display_dashboard(data)
+
+            elif choice == "4":
+                break
+
+            else:
+                print("Invalid selection.")
+
+        except OSError as error:
+            print(f"File error: {error}")
+
+
+def equipment_menu(data):
+    while True:
+        print("\n========== EQUIPMENT MANAGEMENT ==========")
+        print("1. Add Equipment")
+        print("2. View Equipment")
+        print("3. Search Equipment")
+        print("4. Update Equipment")
+        print("5. Delete Equipment")
+        print("6. Back to Main Menu")
+
+        choice = input("Enter choice: ").strip()
+
+        try:
+            if choice == "1":
+                add_equipment(data)
+
+            elif choice == "2":
+                view_equipment(data)
+
+            elif choice == "3":
+                search_equipment(data)
+
+            elif choice == "4":
+                update_equipment(data)
+
+            elif choice == "5":
+                delete_equipment(data)
+
+            elif choice == "6":
+                break
+
+            else:
+                print("Invalid selection. Try again.")
+
+        except (ValueError, KeyError) as error:
+            print(f"Operation error: {error}")
+
+        except Exception as error:
+            print(f"Unexpected error: {error}")
+
+        pause()
+
+
+def borrower_menu(data):
+    while True:
+        print("\n========== BORROWER MANAGEMENT ==========")
+        print("1. Register Borrower")
+        print("2. View Borrowers")
+        print("3. Search Borrower")
+        print("4. Back to Main Menu")
+
+        choice = input("Enter choice: ").strip()
+
+        try:
+            if choice == "1":
+                add_borrower(data)
+
+            elif choice == "2":
+                view_borrowers(data)
+
+            elif choice == "3":
+                search_borrower(data)
+
+            elif choice == "4":
+                break
+
+            else:
+                print("Invalid selection.")
+
+        except Exception as error:
+            print(f"Operation error: {error}")
+
+        pause()
+
+
+class ManagementSystemTests(unittest.TestCase):
+
+    def setUp(self):
+        self.data = create_empty_data()
+
+    def test_add_equipment(self):
+        add_test_equipment(self.data)
+
+        self.assertEqual(len(self.data["equipment"]), 1)
+        self.assertEqual(
+            self.data["equipment"][0]["available"], 5
+        )
+
+    def test_add_borrower(self):
+        add_test_borrower(self.data)
+
+        self.assertEqual(len(self.data["borrowers"]), 1)
+        self.assertEqual(
+            self.data["borrowers"][0]["school_id"], "TEST001"
+        )
+
+    def test_borrow_equipment(self):
+        add_test_equipment(self.data)
+        add_test_borrower(self.data)
+
+        process_test_borrow(self.data, 2)
+
+        self.assertEqual(
+            self.data["equipment"][0]["available"], 3
+        )
+
+    def test_return_equipment(self):
+        add_test_equipment(self.data)
+        add_test_borrower(self.data)
+
+        process_test_borrow(self.data, 2)
+        process_test_return(self.data, 1)
+
+        self.assertEqual(
+            self.data["equipment"][0]["available"], 5
+        )
+
+        self.assertEqual(
+            self.data["transactions"][0]["status"], "Returned"
+        )
+
+    def test_insufficient_stock(self):
+        add_test_equipment(self.data)
+        add_test_borrower(self.data)
+
+        with self.assertRaises(ValueError):
+            process_test_borrow(self.data, 10)
+
+    def test_json_file_persistence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            filename = os.path.join(folder, "test_data.json")
+
+            add_test_equipment(self.data)
+            save_data(self.data, filename)
+
+            loaded = load_data(filename)
+
+            self.assertEqual(
+                loaded["equipment"][0]["name"], "Projector"
+            )
+
+
+def add_test_equipment(data):
+    data["equipment"].append({
+        "id": 1,
+        "name": "Projector",
+        "category": "Electronics",
+        "quantity": 5,
+        "available": 5,
+        "location": "Laboratory",
+        "status": "Available"
+    })
+
+
+def add_test_borrower(data):
+    data["borrowers"].append({
+        "id": 1,
+        "name": "Juan Dela Cruz",
+        "school_id": "TEST001",
+        "department": "Information Technology",
+        "contact": "09123456789"
+    })
+
+
+def process_test_borrow(data, quantity):
+    equipment = data["equipment"][0]
+
+    if quantity <= 0 or quantity > equipment["available"]:
+        raise ValueError("Invalid borrowing quantity.")
+
+    data["transactions"].append({
+        "id": 1,
+        "borrower_id": 1,
+        "equipment_id": 1,
+        "quantity": quantity,
+        "borrow_date": date.today().isoformat(),
+        "due_date": "2099-12-31",
+        "return_date": None,
+        "status": "Borrowed"
+    })
+
+    equipment["available"] -= quantity
+
+
+def process_test_return(data, transaction_id):
+    transaction = next(
+        (
+            t for t in data["transactions"]
+            if t["id"] == transaction_id
+            and t["status"] == "Borrowed"
+        ),
+        None
+    )
+
+    if not transaction:
+        raise ValueError("Active transaction not found.")
+
+    equipment = next(
+        e for e in data["equipment"]
+        if e["id"] == transaction["equipment_id"]
+    )
+
+    equipment["available"] += transaction["quantity"]
+    equipment["status"] = "Available"
+
+    transaction["status"] = "Returned"
+    transaction["return_date"] = date.today().isoformat()
+
+
+def run_tests():
+    print("\n========== RUNNING SYSTEM TESTS ==========")
+
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+        ManagementSystemTests
+    )
+
+    runner = unittest.TextTestRunner(verbosity=2)
+    result = runner.run(suite)
+
+    print("\n========== TEST SUMMARY ==========")
+    print(f"Tests Run: {result.testsRun}")
+    print(f"Failures: {len(result.failures)}")
+    print(f"Errors: {len(result.errors)}")
+
+    return result.wasSuccessful()
+
+
+def main():
+
+    try:
+        data = load_data()
+
+    except Exception as error:
+        print(f"Unable to start system: {error}")
+        return
+
+    print("\n" + "=" * 55)
+    print("       CAMPUS EQUIPMENT MANAGEMENT SYSTEM")
+    print("=" * 55)
+
+    while True:
+
+        print("\n============== MAIN MENU ==============")
+
+        for number, option in enumerate(MENU_OPTIONS, start=1):
+            print(f"{number}. {option}")
+
+        choice = input("\nEnter your choice: ").strip()
+
+        try:
+
+            if choice == "1":
+                display_dashboard(data)
+
+            elif choice == "2":
+                equipment_menu(data)
+
+            elif choice == "3":
+                borrower_menu(data)
+
+            elif choice == "4":
+                borrow_equipment(data)
+
+            elif choice == "5":
+                return_equipment(data)
+
+            elif choice == "6":
+                view_transactions(data)
+
+            elif choice == "7":
+                reports_menu(data)
+
+            elif choice == "8":
+                save_data(data)
+                print("\nRecords saved successfully.")
+                print("Thank you for using the system!")
+                break
+
+            else:
+                print("Invalid choice. Select from 1 to 8.")
+                continue
+
+            save_data(data)
+
+        except (ValueError, KeyError) as error:
+            print(f"\nOperation error: {error}")
+
+        except OSError as error:
+            print(f"\nFile handling error: {error}")
+
+        except Exception as error:
+            print(f"\nUnexpected error: {error}")
+
+
+if __name__ == "__main__":
+
+    import sys
+
+    if "--test" in sys.argv:
+        run_tests()
+    else:
+        main()
